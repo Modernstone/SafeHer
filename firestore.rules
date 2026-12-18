@@ -1,0 +1,681 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Global Hardened Helpers
+    // ---------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        request.auth.token.email == 'vishupatel9766@gmail.com'
+      );
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidPhone(phone) {
+      return phone is string && phone.size() >= 7 && phone.size() <= 20 && phone.matches('^\\+?[0-9\\-\\s]{7,20}$');
+    }
+
+    function isValidShareCode(code) {
+      return code is string && code.size() >= 6 && code.size() <= 24 && code.matches('^[A-Z0-9\\-]+$');
+    }
+
+    function isValidLatLng(lat, lng) {
+      return lat is number && lng is number && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180;
+    }
+
+    // ---------------------------------------------------------
+    // Entity Validation Blueprints
+    // ---------------------------------------------------------
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'city', 'trackingConsent', 'retentionPolicy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'role', 'city', 'trackingConsent', 'retentionPolicy', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.role in ['user', 'provider', 'admin']
+        && data.city is string && data.city.size() >= 1 && data.city.size() <= 60
+        && data.trackingConsent is bool
+        && data.retentionPolicy in ['24h', '7d', '30d', 'none']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data) {
+      return data.keys().hasAll(['uid', 'email', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'phone', 'emergencyNote', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
+        && (!('phone' in data) || isValidPhone(data.phone))
+        && (!('emergencyNote' in data) || (data.emergencyNote is string && data.emergencyNote.size() <= 300))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTrustedContact(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'phone', 'email', 'relationship', 'canViewLiveLocation', 'notifyOnSos', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'phone', 'email', 'relationship', 'canViewLiveLocation', 'notifyOnSos', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && isValidPhone(data.phone)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 120
+        && data.relationship is string && data.relationship.size() >= 1 && data.relationship.size() <= 40
+        && data.canViewLiveLocation is bool
+        && data.notifyOnSos is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTrackingSession(data) {
+      return data.keys().hasAll(['ownerId', 'ownerName', 'status', 'shareCode', 'lat', 'lng', 'accuracyMeters', 'sharedWithContactEmails', 'startedAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'ownerName', 'status', 'shareCode', 'lat', 'lng', 'accuracyMeters', 'sharedWithContactEmails', 'startedAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80
+        && data.status in ['active', 'stopped']
+        && isValidShareCode(data.shareCode)
+        && isValidLatLng(data.lat, data.lng)
+        && data.accuracyMeters is number && data.accuracyMeters >= 0 && data.accuracyMeters <= 50000
+        && data.sharedWithContactEmails is list && data.sharedWithContactEmails.size() <= 10
+        && (data.sharedWithContactEmails.size() == 0 || (data.sharedWithContactEmails[0] is string && data.sharedWithContactEmails[0].size() <= 120))
+        && data.startedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLocationPoint(data) {
+      return data.keys().hasAll(['ownerId', 'lat', 'lng', 'accuracyMeters', 'recordedAt'])
+        && data.keys().hasOnly(['ownerId', 'lat', 'lng', 'accuracyMeters', 'recordedAt'])
+        && isValidId(data.ownerId)
+        && isValidLatLng(data.lat, data.lng)
+        && data.accuracyMeters is number && data.accuracyMeters >= 0 && data.accuracyMeters <= 50000
+        && data.recordedAt is timestamp;
+    }
+
+    function isValidSosEvent(data) {
+      return data.keys().hasAll(['ownerId', 'userName', 'status', 'lat', 'lng', 'addressLabel', 'note', 'sharedWithEmails', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'userName', 'status', 'lat', 'lng', 'addressLabel', 'note', 'sharedWithEmails', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80
+        && data.status in ['active', 'acknowledged', 'resolved']
+        && isValidLatLng(data.lat, data.lng)
+        && data.addressLabel is string && data.addressLabel.size() >= 1 && data.addressLabel.size() <= 200
+        && data.note is string && data.note.size() <= 500
+        && data.sharedWithEmails is list && data.sharedWithEmails.size() <= 10
+        && (data.sharedWithEmails.size() == 0 || (data.sharedWithEmails[0] is string && data.sharedWithEmails[0].size() <= 120))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSosNotification(data) {
+      return data.keys().hasAll(['eventId', 'ownerId', 'contactName', 'contactPhone', 'contactEmail', 'channel', 'deliveryStatus', 'attempts', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['eventId', 'ownerId', 'contactName', 'contactPhone', 'contactEmail', 'channel', 'deliveryStatus', 'attempts', 'createdAt', 'updatedAt'])
+        && isValidId(data.eventId)
+        && isValidId(data.ownerId)
+        && data.contactName is string && data.contactName.size() >= 1 && data.contactName.size() <= 80
+        && isValidPhone(data.contactPhone)
+        && data.contactEmail is string && data.contactEmail.size() >= 3 && data.contactEmail.size() <= 120
+        && data.channel in ['sms_relay', 'email_alert', 'in_app']
+        && data.deliveryStatus in ['queued', 'sent', 'retry_pending', 'acknowledged', 'failed']
+        && data.attempts is int && data.attempts >= 0 && data.attempts <= 20
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidIncident(data) {
+      return data.keys().hasAll(['reporterId', 'city', 'category', 'severity', 'title', 'description', 'lat', 'lng', 'occurredTimeBand', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['reporterId', 'city', 'category', 'severity', 'title', 'description', 'lat', 'lng', 'occurredTimeBand', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.reporterId)
+        && data.city is string && data.city.size() >= 1 && data.city.size() <= 60
+        && data.category in ['harassment', 'poor_lighting', 'stalking', 'unsafe_transit', 'suspicious_activity', 'safe_hub']
+        && data.severity in ['low', 'medium', 'high']
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 120
+        && data.description is string && data.description.size() >= 5 && data.description.size() <= 600
+        && isValidLatLng(data.lat, data.lng)
+        && data.occurredTimeBand in ['day', 'evening', 'late_night']
+        && data.status in ['unverified', 'verified', 'resolved', 'dismissed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAccommodation(data) {
+      return data.keys().hasAll(['providerId', 'providerName', 'name', 'stayType', 'city', 'locality', 'address', 'lat', 'lng', 'priceInr', 'priceUnit', 'womenOnly', 'amenities', 'imageUrl', 'verificationStatus', 'verificationNotes', 'safetySummary', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['providerId', 'providerName', 'name', 'stayType', 'city', 'locality', 'address', 'lat', 'lng', 'priceInr', 'priceUnit', 'womenOnly', 'amenities', 'imageUrl', 'verificationStatus', 'verificationNotes', 'safetySummary', 'createdAt', 'updatedAt'])
+        && isValidId(data.providerId)
+        && data.providerName is string && data.providerName.size() >= 1 && data.providerName.size() <= 80
+        && data.name is string && data.name.size() >= 3 && data.name.size() <= 120
+        && data.stayType in ['home', 'pg', 'hostel', 'short_stay']
+        && data.city is string && data.city.size() >= 2 && data.city.size() <= 60
+        && data.locality is string && data.locality.size() >= 2 && data.locality.size() <= 80
+        && data.address is string && data.address.size() >= 5 && data.address.size() <= 200
+        && isValidLatLng(data.lat, data.lng)
+        && data.priceInr is number && data.priceInr > 0 && data.priceInr <= 500000
+        && data.priceUnit in ['month', 'night']
+        && data.womenOnly is bool
+        && data.amenities is list && data.amenities.size() <= 15
+        && (data.amenities.size() == 0 || (data.amenities[0] is string && data.amenities[0].size() <= 60))
+        && data.imageUrl is string && data.imageUrl.size() <= 300
+        && data.verificationStatus in ['unverified', 'pending_review', 'verified', 'rejected']
+        && data.verificationNotes is string && data.verificationNotes.size() <= 400
+        && data.safetySummary is string && data.safetySummary.size() >= 5 && data.safetySummary.size() <= 300
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVerificationDoc(data) {
+      return data.keys().hasAll(['propertyId', 'providerId', 'docType', 'referenceNumber', 'documentSummary', 'reviewStatus', 'reviewComment', 'submittedAt', 'updatedAt'])
+        && data.keys().hasOnly(['propertyId', 'providerId', 'docType', 'referenceNumber', 'documentSummary', 'reviewStatus', 'reviewComment', 'submittedAt', 'updatedAt'])
+        && isValidId(data.propertyId)
+        && isValidId(data.providerId)
+        && data.docType in ['ownership_deed', 'police_noc', 'fire_safety', 'business_id']
+        && data.referenceNumber is string && data.referenceNumber.size() >= 3 && data.referenceNumber.size() <= 80
+        && data.documentSummary is string && data.documentSummary.size() >= 5 && data.documentSummary.size() <= 400
+        && data.reviewStatus in ['pending', 'approved', 'rejected']
+        && data.reviewComment is string && data.reviewComment.size() <= 400
+        && data.submittedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPropertyReview(data) {
+      return data.keys().hasAll(['propertyId', 'authorId', 'authorName', 'safetyRating', 'comment', 'createdAt'])
+        && data.keys().hasOnly(['propertyId', 'authorId', 'authorName', 'safetyRating', 'comment', 'createdAt'])
+        && isValidId(data.propertyId)
+        && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && data.safetyRating is int && data.safetyRating >= 1 && data.safetyRating <= 5
+        && data.comment is string && data.comment.size() >= 3 && data.comment.size() <= 500
+        && data.createdAt is timestamp;
+    }
+
+    function isValidBookingEnquiry(data) {
+      return data.keys().hasAll(['propertyId', 'propertyName', 'providerId', 'requesterId', 'requesterName', 'moveInDate', 'durationNote', 'message', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['propertyId', 'propertyName', 'providerId', 'requesterId', 'requesterName', 'moveInDate', 'durationNote', 'message', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.propertyId)
+        && data.propertyName is string && data.propertyName.size() >= 1 && data.propertyName.size() <= 120
+        && isValidId(data.providerId)
+        && isValidId(data.requesterId)
+        && data.requesterName is string && data.requesterName.size() >= 1 && data.requesterName.size() <= 80
+        && data.moveInDate is string && data.moveInDate.size() >= 4 && data.moveInDate.size() <= 20
+        && data.durationNote is string && data.durationNote.size() >= 2 && data.durationNote.size() <= 120
+        && data.message is string && data.message.size() >= 3 && data.message.size() <= 400
+        && data.status in ['pending', 'responded', 'closed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPropertyReport(data) {
+      return data.keys().hasAll(['propertyId', 'propertyName', 'reporterId', 'reason', 'details', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['propertyId', 'propertyName', 'reporterId', 'reason', 'details', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.propertyId)
+        && data.propertyName is string && data.propertyName.size() >= 1 && data.propertyName.size() <= 120
+        && isValidId(data.reporterId)
+        && data.reason in ['misleading_safety', 'unverified_claim', 'harassment', 'unsafe_premises']
+        && data.details is string && data.details.size() >= 5 && data.details.size() <= 500
+        && data.status in ['open', 'reviewed', 'dismissed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['actorId', 'actorEmail', 'action', 'targetCollection', 'targetId', 'summary', 'createdAt'])
+        && data.keys().hasOnly(['actorId', 'actorEmail', 'action', 'targetCollection', 'targetId', 'summary', 'createdAt'])
+        && isValidId(data.actorId)
+        && data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 120
+        && data.action is string && data.action.size() >= 2 && data.action.size() <= 80
+        && data.targetCollection is string && data.targetCollection.size() >= 2 && data.targetCollection.size() <= 60
+        && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
+        && data.summary is string && data.summary.size() >= 3 && data.summary.size() <= 400
+        && data.createdAt is timestamp;
+    }
+
+    // ---------------------------------------------------------
+    // Connection test document (non-PII health check)
+    // ---------------------------------------------------------
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+    }
+
+    // ---------------------------------------------------------
+    // Users & Strictly Isolated PII
+    // ---------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() && existing().uid is string;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == request.auth.uid
+        && (incoming().role in ['user', 'provider'] || isAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'city', 'trackingConsent', 'retentionPolicy', 'role', 'updatedAt'])
+            && incoming().role in ['user', 'provider']
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(userId);
+
+      match /private/{docId} {
+        allow get: if isValidId(userId) && docId == 'profile' && (isOwner(userId) || isAdmin());
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && docId == 'profile'
+          && isOwner(userId)
+          && isValidUserPrivateInfo(incoming())
+          && incoming().uid == request.auth.uid
+          && incoming().updatedAt == request.time;
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && docId == 'profile'
+          && isOwner(userId)
+          && isValidUserPrivateInfo(incoming())
+          && incoming().uid == existing().uid
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'emergencyNote', 'updatedAt']);
+        allow delete: if isValidId(userId) && docId == 'profile' && (isOwner(userId) || isAdmin());
+      }
+    }
+
+    // ---------------------------------------------------------
+    // Admins Registry (No self-escalation)
+    // ---------------------------------------------------------
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() && existing().uid is string;
+      allow create, update: if isAdmin()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().role == 'admin'
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // ---------------------------------------------------------
+    // Trusted Contacts
+    // ---------------------------------------------------------
+    match /trustedContacts/{contactId} {
+      allow get: if isValidId(contactId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isVerifiedUser()
+        && isValidId(contactId)
+        && isValidTrustedContact(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(contactId)
+        && isValidTrustedContact(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'email', 'relationship', 'canViewLiveLocation', 'notifyOnSos', 'updatedAt']))
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(contactId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // ---------------------------------------------------------
+    // Live GPS Tracking Sessions & Breadcrumb History
+    // ---------------------------------------------------------
+    match /trackingSessions/{sessionId} {
+      allow get: if isValidId(sessionId) && isVerifiedUser() && (
+        existing().ownerId == request.auth.uid ||
+        request.auth.token.email in existing().sharedWithContactEmails ||
+        isAdmin()
+      );
+      allow list: if isVerifiedUser() && (
+        existing().ownerId == request.auth.uid ||
+        request.auth.token.email in existing().sharedWithContactEmails ||
+        isAdmin()
+      );
+
+      allow create: if isVerifiedUser()
+        && isValidId(sessionId)
+        && isValidTrackingSession(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().startedAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(sessionId)
+        && isValidTrackingSession(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().startedAt == existing().startedAt
+        && incoming().shareCode == existing().shareCode
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'lat', 'lng', 'accuracyMeters', 'sharedWithContactEmails', 'updatedAt']))
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(sessionId) && (existing().ownerId == request.auth.uid || isAdmin());
+
+      match /points/{pointId} {
+        allow get, list: if isValidId(sessionId) && isVerifiedUser() && (
+          get(/databases/$(database)/documents/trackingSessions/$(sessionId)).data.ownerId == request.auth.uid ||
+          request.auth.token.email in get(/databases/$(database)/documents/trackingSessions/$(sessionId)).data.sharedWithContactEmails ||
+          isAdmin()
+        );
+        allow create: if isVerifiedUser()
+          && isValidId(sessionId)
+          && isValidId(pointId)
+          && isValidLocationPoint(incoming())
+          && incoming().ownerId == request.auth.uid
+          && incoming().recordedAt == request.time
+          && get(/databases/$(database)/documents/trackingSessions/$(sessionId)).data.ownerId == request.auth.uid;
+        allow delete: if isVerifiedUser()
+          && isValidId(sessionId)
+          && isValidId(pointId)
+          && (
+            get(/databases/$(database)/documents/trackingSessions/$(sessionId)).data.ownerId == request.auth.uid ||
+            isAdmin()
+          );
+      }
+    }
+
+    // ---------------------------------------------------------
+    // Emergency SOS Events & Delivery Notifications
+    // ---------------------------------------------------------
+    match /sosEvents/{eventId} {
+      allow get: if isValidId(eventId) && isVerifiedUser() && (
+        existing().ownerId == request.auth.uid ||
+        request.auth.token.email in existing().sharedWithEmails ||
+        isAdmin()
+      );
+      allow list: if isVerifiedUser() && (
+        existing().ownerId == request.auth.uid ||
+        request.auth.token.email in existing().sharedWithEmails ||
+        isAdmin()
+      );
+
+      allow create: if isVerifiedUser()
+        && isValidId(eventId)
+        && isValidSosEvent(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(eventId)
+        && isValidSosEvent(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().status != 'resolved' && (
+              (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'lat', 'lng', 'addressLabel', 'note', 'updatedAt'])) ||
+              (request.auth.token.email in existing().sharedWithEmails && incoming().status == 'acknowledged' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+            )
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(eventId);
+
+      match /notifications/{notifId} {
+        allow get, list: if isValidId(eventId) && isVerifiedUser() && (
+          get(/databases/$(database)/documents/sosEvents/$(eventId)).data.ownerId == request.auth.uid ||
+          request.auth.token.email in get(/databases/$(database)/documents/sosEvents/$(eventId)).data.sharedWithEmails ||
+          isAdmin()
+        );
+
+        allow create: if isVerifiedUser()
+          && isValidId(eventId)
+          && isValidId(notifId)
+          && isValidSosNotification(incoming())
+          && incoming().eventId == eventId
+          && incoming().ownerId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && get(/databases/$(database)/documents/sosEvents/$(eventId)).data.ownerId == request.auth.uid;
+
+        allow update: if isVerifiedUser()
+          && isValidId(eventId)
+          && isValidId(notifId)
+          && isValidSosNotification(incoming())
+          && incoming().eventId == existing().eventId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['deliveryStatus', 'attempts', 'updatedAt'])) ||
+            (request.auth.token.email == existing().contactEmail && incoming().deliveryStatus == 'acknowledged' && incoming().diff(existing()).affectedKeys().hasOnly(['deliveryStatus', 'updatedAt']))
+          );
+      }
+    }
+
+    // ---------------------------------------------------------
+    // Community Safety Incidents & Hotspots (Non-PII)
+    // ---------------------------------------------------------
+    match /incidents/{incidentId} {
+      allow get: if isValidId(incidentId) && existing().status in ['unverified', 'verified', 'resolved'];
+      allow list: if existing().status in ['unverified', 'verified', 'resolved'] || isAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidId(incidentId)
+        && isValidIncident(incoming())
+        && incoming().reporterId == request.auth.uid
+        && incoming().status == 'unverified'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(incidentId)
+        && isValidIncident(incoming())
+        && incoming().reporterId == existing().reporterId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().reporterId == request.auth.uid && existing().status == 'unverified' && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'severity', 'updatedAt']))
+        );
+
+      allow delete: if isAdmin() && isValidId(incidentId);
+    }
+
+    // ---------------------------------------------------------
+    // Accommodations, Verifications & Reviews
+    // ---------------------------------------------------------
+    match /accommodations/{propertyId} {
+      allow get: if isValidId(propertyId) && (
+        existing().verificationStatus in ['verified', 'pending_review', 'unverified'] ||
+        (isSignedIn() && existing().providerId == request.auth.uid) ||
+        isAdmin()
+      );
+      allow list: if existing().verificationStatus in ['verified', 'pending_review', 'unverified'] || (isSignedIn() && existing().providerId == request.auth.uid) || isAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidId(propertyId)
+        && isValidAccommodation(incoming())
+        && incoming().providerId == request.auth.uid
+        && incoming().verificationStatus in ['unverified', 'pending_review']
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(propertyId)
+        && isValidAccommodation(incoming())
+        && incoming().providerId == existing().providerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().providerId == request.auth.uid
+            && incoming().verificationStatus in ['unverified', 'pending_review']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'locality', 'address', 'priceInr', 'priceUnit', 'amenities', 'safetySummary', 'verificationStatus', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(propertyId);
+
+      match /verifications/{docId} {
+        allow get, list: if isValidId(propertyId) && isVerifiedUser() && (
+          get(/databases/$(database)/documents/accommodations/$(propertyId)).data.providerId == request.auth.uid ||
+          isAdmin()
+        );
+
+        allow create: if isVerifiedUser()
+          && isValidId(propertyId)
+          && isValidId(docId)
+          && isValidVerificationDoc(incoming())
+          && incoming().propertyId == propertyId
+          && incoming().providerId == request.auth.uid
+          && incoming().reviewStatus == 'pending'
+          && incoming().submittedAt == request.time
+          && incoming().updatedAt == request.time
+          && get(/databases/$(database)/documents/accommodations/$(propertyId)).data.providerId == request.auth.uid;
+
+        allow update: if isAdmin()
+          && isValidId(propertyId)
+          && isValidId(docId)
+          && isValidVerificationDoc(incoming())
+          && incoming().propertyId == existing().propertyId
+          && incoming().providerId == existing().providerId
+          && incoming().submittedAt == existing().submittedAt
+          && incoming().updatedAt == request.time;
+      }
+
+      match /reviews/{reviewId} {
+        allow get: if isValidId(propertyId) && isValidId(reviewId) && existing().propertyId == propertyId;
+        allow list: if isValidId(propertyId) && existing().propertyId == propertyId;
+
+        allow create: if isVerifiedUser()
+          && isValidId(propertyId)
+          && isValidId(reviewId)
+          && isValidPropertyReview(incoming())
+          && incoming().propertyId == propertyId
+          && incoming().authorId == request.auth.uid
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/accommodations/$(propertyId));
+
+        allow delete: if isAdmin() && isValidId(propertyId) && isValidId(reviewId);
+      }
+    }
+
+    // ---------------------------------------------------------
+    // Booking Enquiries
+    // ---------------------------------------------------------
+    match /bookingEnquiries/{enquiryId} {
+      allow get: if isValidId(enquiryId) && isSignedIn() && (
+        existing().requesterId == request.auth.uid ||
+        existing().providerId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().requesterId == request.auth.uid ||
+        existing().providerId == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow create: if isVerifiedUser()
+        && isValidId(enquiryId)
+        && isValidBookingEnquiry(incoming())
+        && incoming().requesterId == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/accommodations/$(incoming().propertyId));
+
+      allow update: if isVerifiedUser()
+        && isValidId(enquiryId)
+        && isValidBookingEnquiry(incoming())
+        && incoming().requesterId == existing().requesterId
+        && incoming().providerId == existing().providerId
+        && incoming().propertyId == existing().propertyId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().providerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+    }
+
+    // ---------------------------------------------------------
+    // Property Safety Reports
+    // ---------------------------------------------------------
+    match /propertyReports/{reportId} {
+      allow get: if isValidId(reportId) && isSignedIn() && (
+        existing().reporterId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().reporterId == request.auth.uid ||
+        isAdmin()
+      );
+
+      allow create: if isVerifiedUser()
+        && isValidId(reportId)
+        && isValidPropertyReport(incoming())
+        && incoming().reporterId == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/accommodations/$(incoming().propertyId));
+
+      allow update: if isAdmin()
+        && isValidId(reportId)
+        && isValidPropertyReport(incoming())
+        && incoming().reporterId == existing().reporterId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+    }
+
+    // ---------------------------------------------------------
+    // Immutable Audit Logs
+    // ---------------------------------------------------------
+    match /auditLogs/{logId} {
+      allow get, list: if isAdmin() && existing().actorId is string;
+      allow create: if isVerifiedUser()
+        && isValidId(logId)
+        && isValidAuditLog(incoming())
+        && incoming().actorId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}

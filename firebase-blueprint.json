@@ -1,0 +1,307 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Non-PII public profile and privacy preferences for a platform user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "role": { "type": "string", "enum": ["user", "provider", "admin"] },
+        "city": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "trackingConsent": { "type": "boolean" },
+        "retentionPolicy": { "type": "string", "enum": ["24h", "7d", "30d", "none"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "city", "trackingConsent", "retentionPolicy", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Strictly isolated PII record for a user (email, phone, emergency medical notes).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "phone": { "type": "string", "minLength": 7, "maxLength": 20, "pattern": "^\\+?[0-9\\-\\s]{7,20}$" },
+        "emergencyNote": { "type": "string", "maxLength": 300 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "TrustedContact": {
+      "title": "TrustedContact",
+      "description": "Emergency contact authorized for SOS alerts and optional live location viewing.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "phone": { "type": "string", "minLength": 7, "maxLength": 20, "pattern": "^\\+?[0-9\\-\\s]{7,20}$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "relationship": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "canViewLiveLocation": { "type": "boolean" },
+        "notifyOnSos": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "phone", "email", "relationship", "canViewLiveLocation", "notifyOnSos", "createdAt", "updatedAt"]
+    },
+    "TrackingSession": {
+      "title": "TrackingSession",
+      "description": "Opt-in live GPS sharing session with trusted contact email allowlist.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "status": { "type": "string", "enum": ["active", "stopped"] },
+        "shareCode": { "type": "string", "minLength": 6, "maxLength": 24, "pattern": "^[A-Z0-9\\-]+$" },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "accuracyMeters": { "type": "number" },
+        "sharedWithContactEmails": { "type": "array" },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "ownerName", "status", "shareCode", "lat", "lng", "accuracyMeters", "sharedWithContactEmails", "startedAt", "updatedAt"]
+    },
+    "LocationPoint": {
+      "title": "LocationPoint",
+      "description": "Breadcrumb coordinate recorded under a user tracking session.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "accuracyMeters": { "type": "number" },
+        "recordedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "lat", "lng", "accuracyMeters", "recordedAt"]
+    },
+    "SosEvent": {
+      "title": "SosEvent",
+      "description": "Emergency SOS event triggered by a user with live coordinates and status lifecycle.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "status": { "type": "string", "enum": ["active", "acknowledged", "resolved"] },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "addressLabel": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "note": { "type": "string", "maxLength": 500 },
+        "sharedWithEmails": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "userName", "status", "lat", "lng", "addressLabel", "note", "sharedWithEmails", "createdAt", "updatedAt"]
+    },
+    "SosNotification": {
+      "title": "SosNotification",
+      "description": "Delivery and acknowledgement log for an individual trusted contact notification.",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "contactName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "contactPhone": { "type": "string", "minLength": 7, "maxLength": 20 },
+        "contactEmail": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "channel": { "type": "string", "enum": ["sms_relay", "email_alert", "in_app"] },
+        "deliveryStatus": { "type": "string", "enum": ["queued", "sent", "retry_pending", "acknowledged", "failed"] },
+        "attempts": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["eventId", "ownerId", "contactName", "contactPhone", "contactEmail", "channel", "deliveryStatus", "attempts", "createdAt", "updatedAt"]
+    },
+    "SafetyIncident": {
+      "title": "SafetyIncident",
+      "description": "Geospatial safety incident or safe-hub observation reported by a community member.",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "city": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "category": { "type": "string", "enum": ["harassment", "poor_lighting", "stalking", "unsafe_transit", "suspicious_activity", "safe_hub"] },
+        "severity": { "type": "string", "enum": ["low", "medium", "high"] },
+        "title": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "description": { "type": "string", "minLength": 5, "maxLength": 600 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "occurredTimeBand": { "type": "string", "enum": ["day", "evening", "late_night"] },
+        "status": { "type": "string", "enum": ["unverified", "verified", "resolved", "dismissed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterId", "city", "category", "severity", "title", "description", "lat", "lng", "occurredTimeBand", "status", "createdAt", "updatedAt"]
+    },
+    "Accommodation": {
+      "title": "Accommodation",
+      "description": "Residential home, PG, hostel, or short-stay listing with explicit verification status.",
+      "type": "object",
+      "properties": {
+        "providerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "providerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "name": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "stayType": { "type": "string", "enum": ["home", "pg", "hostel", "short_stay"] },
+        "city": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "locality": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "address": { "type": "string", "minLength": 5, "maxLength": 200 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "priceInr": { "type": "number" },
+        "priceUnit": { "type": "string", "enum": ["month", "night"] },
+        "womenOnly": { "type": "boolean" },
+        "amenities": { "type": "array" },
+        "imageUrl": { "type": "string", "maxLength": 300 },
+        "verificationStatus": { "type": "string", "enum": ["unverified", "pending_review", "verified", "rejected"] },
+        "verificationNotes": { "type": "string", "maxLength": 400 },
+        "safetySummary": { "type": "string", "minLength": 5, "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["providerId", "providerName", "name", "stayType", "city", "locality", "address", "lat", "lng", "priceInr", "priceUnit", "womenOnly", "amenities", "imageUrl", "verificationStatus", "verificationNotes", "safetySummary", "createdAt", "updatedAt"]
+    },
+    "VerificationDocument": {
+      "title": "VerificationDocument",
+      "description": "Verification document submission reviewed by platform administrators.",
+      "type": "object",
+      "properties": {
+        "propertyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "providerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "docType": { "type": "string", "enum": ["ownership_deed", "police_noc", "fire_safety", "business_id"] },
+        "referenceNumber": { "type": "string", "minLength": 3, "maxLength": 80 },
+        "documentSummary": { "type": "string", "minLength": 5, "maxLength": 400 },
+        "reviewStatus": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "reviewComment": { "type": "string", "maxLength": 400 },
+        "submittedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["propertyId", "providerId", "docType", "referenceNumber", "documentSummary", "reviewStatus", "reviewComment", "submittedAt", "updatedAt"]
+    },
+    "PropertyReview": {
+      "title": "PropertyReview",
+      "description": "Resident safety and stay review for an accommodation.",
+      "type": "object",
+      "properties": {
+        "propertyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "safetyRating": { "type": "integer" },
+        "comment": { "type": "string", "minLength": 3, "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["propertyId", "authorId", "authorName", "safetyRating", "comment", "createdAt"]
+    },
+    "BookingEnquiry": {
+      "title": "BookingEnquiry",
+      "description": "Stay enquiry submitted by a working woman to an accommodation provider.",
+      "type": "object",
+      "properties": {
+        "propertyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "propertyName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "providerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "requesterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "requesterName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "moveInDate": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "durationNote": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 3, "maxLength": 400 },
+        "status": { "type": "string", "enum": ["pending", "responded", "closed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["propertyId", "propertyName", "providerId", "requesterId", "requesterName", "moveInDate", "durationNote", "message", "status", "createdAt", "updatedAt"]
+    },
+    "PropertyReport": {
+      "title": "PropertyReport",
+      "description": "Safety concern report filed against an accommodation listing.",
+      "type": "object",
+      "properties": {
+        "propertyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "propertyName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "reporterId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reason": { "type": "string", "enum": ["misleading_safety", "unverified_claim", "harassment", "unsafe_premises"] },
+        "details": { "type": "string", "minLength": 5, "maxLength": 500 },
+        "status": { "type": "string", "enum": ["open", "reviewed", "dismissed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["propertyId", "propertyName", "reporterId", "reason", "details", "status", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable security and governance audit trail record.",
+      "type": "object",
+      "properties": {
+        "actorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorEmail": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "action": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "targetCollection": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "summary": { "type": "string", "minLength": 3, "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorId", "actorEmail", "action", "targetCollection", "targetId", "summary", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User non-PII profile and privacy settings"
+    },
+    "/users/{userId}/private/profile": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Strictly isolated PII (email, phone, emergency medical notes)"
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Administrator allowlist documents"
+    },
+    "/trustedContacts/{contactId}": {
+      "schema": { "$ref": "#/entities/TrustedContact" },
+      "description": "Emergency trusted contacts scoped strictly to ownerId"
+    },
+    "/trackingSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/TrackingSession" },
+      "description": "Live GPS location sharing sessions"
+    },
+    "/trackingSessions/{sessionId}/points/{pointId}": {
+      "schema": { "$ref": "#/entities/LocationPoint" },
+      "description": "Location breadcrumb history for a tracking session"
+    },
+    "/sosEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/SosEvent" },
+      "description": "Emergency SOS alerts with strict status lifecycle"
+    },
+    "/sosEvents/{eventId}/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/SosNotification" },
+      "description": "Trusted contact delivery and acknowledgement logs for SOS"
+    },
+    "/incidents/{incidentId}": {
+      "schema": { "$ref": "#/entities/SafetyIncident" },
+      "description": "Community-reported geospatial safety incidents and hotspots"
+    },
+    "/accommodations/{propertyId}": {
+      "schema": { "$ref": "#/entities/Accommodation" },
+      "description": "Residential homes, PGs, hostels, and short-stay listings"
+    },
+    "/accommodations/{propertyId}/verifications/{docId}": {
+      "schema": { "$ref": "#/entities/VerificationDocument" },
+      "description": "Verification document submissions awaiting or completing admin review"
+    },
+    "/accommodations/{propertyId}/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/PropertyReview" },
+      "description": "Safety reviews for accommodation listings"
+    },
+    "/bookingEnquiries/{enquiryId}": {
+      "schema": { "$ref": "#/entities/BookingEnquiry" },
+      "description": "Booking enquiries between women and accommodation providers"
+    },
+    "/propertyReports/{reportId}": {
+      "schema": { "$ref": "#/entities/PropertyReport" },
+      "description": "Safety reports filed against accommodation listings"
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable administrative and safety event audit trail"
+    }
+  }
+}

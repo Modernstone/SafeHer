@@ -1,0 +1,6 @@
+{
+  "name": "Aashraya — Women's Safety, Safe Navigation & Verified Stays",
+  "description": "Intelligent geospatial safety, live location sharing, emergency SOS, explainable safe-route navigation, and verified accommodation discovery platform for working women in India.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
