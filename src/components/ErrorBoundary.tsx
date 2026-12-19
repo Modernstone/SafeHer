@@ -39,20 +39,20 @@ export class ErrorBoundary extends React.Component<
       }
 
       return (
-        <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-          <div className="max-w-lg w-full bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-4">
-            <div className="flex items-center gap-3 text-red-700">
+        <div className="min-h-screen bg-[#050507] flex items-center justify-center p-6">
+          <div className="max-w-lg w-full bg-[#0e0e13] border border-white/10 rounded-2xl p-6 space-y-4">
+            <div className="flex items-center gap-3 text-red-400">
               <ShieldAlert className="w-6 h-6 shrink-0" />
-              <h1 className="text-lg font-semibold">Unable to complete request</h1>
+              <h1 className="text-lg font-semibold text-zinc-50">Unable to complete request</h1>
             </div>
-            <p className="text-sm text-slate-600 leading-relaxed break-words">{friendly}</p>
+            <p className="text-sm text-zinc-300 leading-relaxed break-words">{friendly}</p>
             <button
               type="button"
               onClick={() => {
                 this.setState({ hasError: false, message: '' });
                 window.location.reload();
               }}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-sm font-medium hover:bg-slate-800 transition-colors"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-violet-600 text-white text-sm font-medium hover:bg-violet-500 transition-colors"
             >
               <RotateCcw className="w-4 h-4" />
               Reload Platform

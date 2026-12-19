@@ -153,10 +153,13 @@ function AppShell() {
   // Places proxy facilities
   const [googleFacilities, setGoogleFacilities] = useState<EmergencyFacility[]>([]);
 
-  // SOS modal state
+  // SOS modal & backend channel state
   const [sosModalOpen, setSosModalOpen] = useState(false);
   const [sosBusy, setSosBusy] = useState(false);
   const [sosError, setSosError] = useState<string | null>(null);
+  const [sosStatusMessage, setSosStatusMessage] = useState<string | null>(null);
+  const [externalWebhookConfigured, setExternalWebhookConfigured] = useState(false);
+  const lastSosCoordSyncAtRef = useRef<number>(0);
 
   // Safe Routing & Deviation Monitor
   const { routes, isLoading: routesLoading, error: routesError, usedFallback, computeSafeRoutes } =
@@ -171,10 +174,22 @@ function AppShell() {
     [selectedCityName]
   );
 
-  // Listen for Case A GMP quota events
+  // Listen for Case A GMP quota events and check backend SOS relay capability
   useEffect(() => {
     const handler = () => setQuotaExceeded(true);
     window.addEventListener('gmp-quota-exceeded', handler);
+
+    fetch('/api/health')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { externalSmsWebhookConfigured?: boolean } | null) => {
+        if (data && typeof data.externalSmsWebhookConfigured === 'boolean') {
+          setExternalWebhookConfigured(data.externalSmsWebhookConfigured);
+        }
+      })
+      .catch(() => {
+        // Default to built-in Firebase mode
+      });
+
     return () => window.removeEventListener('gmp-quota-exceeded', handler);
   }, []);
 
@@ -903,12 +918,13 @@ function AppShell() {
     setLocationHistory([]);
   }, [user, activeSession]);
 
-  // Emergency SOS workflow
+  // Emergency SOS workflow (works built-in via Firebase + backend, with optional external webhook relay)
   const handleTriggerSos = useCallback(
     async (note: string) => {
       if (!user || !profile) return;
       setSosBusy(true);
       setSosError(null);
+      setSosStatusMessage(null);
       try {
         const coords = simulatedGpsOverride ?? userLocation ?? cityPreset.center;
         const addressLabel = `${cityPreset.name} (${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)})`;
@@ -929,6 +945,10 @@ function AppShell() {
           updatedAt: serverTimestamp(),
         });
 
+        const initialChannel: SosNotification['channel'] = externalWebhookConfigured
+          ? 'sms_relay'
+          : 'in_app';
+
         // Create initial notification docs per trusted contact
         const notifPairs = await Promise.all(
           sosContacts.map(async (c) => {
@@ -939,7 +959,7 @@ function AppShell() {
               contactName: clampString(c.name, 80),
               contactPhone: clampString(c.phone, 20),
               contactEmail: clampString(c.email.toLowerCase(), 120),
-              channel: 'in_app',
+              channel: initialChannel,
               deliveryStatus: 'queued',
               attempts: 1,
               createdAt: serverTimestamp(),
@@ -949,7 +969,7 @@ function AppShell() {
           })
         );
 
-        // Call server dispatch endpoint to attempt SMS/webhook relay
+        // Dispatch through backend (/api/sos/dispatch handles optional webhook + Firebase mode cleanly)
         try {
           const token = await getIdToken();
           const resp = await fetch('/api/sos/dispatch', {
@@ -975,25 +995,32 @@ function AppShell() {
 
           if (resp.ok) {
             const payload = (await resp.json()) as {
+              externalWebhookConfigured?: boolean;
+              statusMessage?: string;
               receipts?: Array<{ contactEmail: string; deliveryStatus: SosNotification['deliveryStatus'] }>;
             };
+            if (typeof payload.externalWebhookConfigured === 'boolean') {
+              setExternalWebhookConfigured(payload.externalWebhookConfigured);
+            }
+            if (payload.statusMessage) {
+              setSosStatusMessage(payload.statusMessage);
+            }
             await Promise.all(
               notifPairs.map(async (pair) => {
                 const match = payload.receipts?.find((r) => r.contactEmail === pair.email);
-                if (match && match.deliveryStatus !== 'queued') {
-                  await updateDoc(doc(db, 'sosEvents', eventId, 'notifications', pair.notifId), {
-                    deliveryStatus: match.deliveryStatus,
-                    attempts: 1,
-                    updatedAt: serverTimestamp(),
-                  });
-                }
+                const nextStatus = match?.deliveryStatus ?? 'sent';
+                await updateDoc(doc(db, 'sosEvents', eventId, 'notifications', pair.notifId), {
+                  deliveryStatus: nextStatus,
+                  attempts: 1,
+                  updatedAt: serverTimestamp(),
+                });
               })
             );
           } else {
             throw new Error(`HTTP ${resp.status}`);
           }
         } catch {
-          // Network/dispatch failure: mark retry_pending cleanly without losing event
+          // Backend/network failure: keep SOS live in Firestore and mark notifications for retry
           await Promise.all(
             notifPairs.map((pair) =>
               updateDoc(doc(db, 'sosEvents', eventId, 'notifications', pair.notifId), {
@@ -1004,7 +1031,7 @@ function AppShell() {
             )
           );
           setSosError(
-            'SOS saved in database, but external relay request failed. Notifications marked retry_pending; use Retry Delivery or dial 112/1091 directly.'
+            'SOS saved in Firebase for your contacts, but backend dispatch confirmation failed. Use Re-sync Status or dial 112/1091 directly.'
           );
         }
       } catch (err) {
@@ -1013,7 +1040,16 @@ function AppShell() {
         setSosBusy(false);
       }
     },
-    [user, profile, simulatedGpsOverride, userLocation, cityPreset, contacts, getIdToken]
+    [
+      user,
+      profile,
+      simulatedGpsOverride,
+      userLocation,
+      cityPreset,
+      contacts,
+      externalWebhookConfigured,
+      getIdToken,
+    ]
   );
 
   const handleRetrySosNotifications = useCallback(async () => {
@@ -1044,9 +1080,17 @@ function AppShell() {
       });
       const payload = resp.ok
         ? ((await resp.json()) as {
+            externalWebhookConfigured?: boolean;
+            statusMessage?: string;
             receipts?: Array<{ contactEmail: string; deliveryStatus: SosNotification['deliveryStatus'] }>;
           })
         : null;
+      if (payload && typeof payload.externalWebhookConfigured === 'boolean') {
+        setExternalWebhookConfigured(payload.externalWebhookConfigured);
+      }
+      if (payload?.statusMessage) {
+        setSosStatusMessage(payload.statusMessage);
+      }
 
       await Promise.all(
         sosNotifications.map(async (n) => {
@@ -1061,7 +1105,7 @@ function AppShell() {
         })
       );
     } catch {
-      setSosError('Retry failed due to network error. Emergency dial buttons remain available.');
+      setSosError('Re-sync failed due to network error. Emergency dial buttons remain available.');
     } finally {
       setSosBusy(false);
     }
@@ -1082,6 +1126,21 @@ function AppShell() {
       setSosBusy(false);
     }
   }, [user, activeSos]);
+
+  // Keep active SOS beacon coordinates synced when live GPS updates
+  useEffect(() => {
+    if (!user || !activeSos || activeSos.status === 'resolved' || !userLocation) return;
+    const now = Date.now();
+    if (now - lastSosCoordSyncAtRef.current < 15_000) return;
+    lastSosCoordSyncAtRef.current = now;
+    void updateDoc(doc(db, 'sosEvents', activeSos.id), {
+      lat: userLocation.lat,
+      lng: userLocation.lng,
+      updatedAt: serverTimestamp(),
+    }).catch(() => {
+      // Non-fatal coordinate refresh
+    });
+  }, [user, activeSos, userLocation]);
 
   // Route Deviation Monitoring
   const effectiveGps = simulatedGpsOverride ?? userLocation;
@@ -1170,12 +1229,36 @@ function AppShell() {
     await deleteDoc(doc(db, 'trustedContacts', contactId));
   }, []);
 
-  const handleAcknowledgeSharedSos = useCallback(async (eventId: string) => {
-    await updateDoc(doc(db, 'sosEvents', eventId), {
-      status: 'acknowledged',
-      updatedAt: serverTimestamp(),
-    });
-  }, []);
+  const handleAcknowledgeSharedSos = useCallback(
+    async (eventId: string) => {
+      await updateDoc(doc(db, 'sosEvents', eventId), {
+        status: 'acknowledged',
+        updatedAt: serverTimestamp(),
+      });
+      if (user?.email) {
+        try {
+          const notifSnap = await getDocs(
+            query(
+              collection(db, 'sosEvents', eventId, 'notifications'),
+              where('contactEmail', '==', user.email.toLowerCase()),
+              limit(5)
+            )
+          );
+          await Promise.all(
+            notifSnap.docs.map((d) =>
+              updateDoc(d.ref, {
+                deliveryStatus: 'acknowledged',
+                updatedAt: serverTimestamp(),
+              })
+            )
+          );
+        } catch {
+          // Notification update best-effort
+        }
+      }
+    },
+    [user]
+  );
 
   const handleLoadReviews = useCallback(async (propertyId: string) => {
     try {
@@ -1471,12 +1554,12 @@ function AppShell() {
   }, [facilities, effectiveGps, cityPreset.center]);
 
   return (
-      <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
+      <div className="min-h-screen bg-[#050507] text-zinc-50 flex flex-col">
         {/* Mandatory Case A Quota Exceeded Sticky Banner */}
         {quotaExceeded && (
           <div
             role="alert"
-            className="sticky top-0 z-50 w-full bg-amber-50 border-b border-amber-300 px-4 py-2.5 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2"
+            className="sticky top-0 z-50 w-full bg-amber-950/95 border-b border-amber-500/40 px-4 py-2.5 text-xs text-amber-100 flex flex-wrap items-center justify-between gap-2"
           >
             <p className="font-medium">
               Google Maps API quota reached for this demo key. Map features may be degraded. Check quota details or switch to your own Google Cloud project key in AI Studio.
@@ -1485,7 +1568,7 @@ function AppShell() {
               href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
               target="_blank"
               rel="noreferrer"
-              className="font-semibold underline text-amber-900 whitespace-nowrap"
+              className="font-semibold underline text-amber-200 whitespace-nowrap"
             >
               View quota guide
             </a>
@@ -1493,16 +1576,16 @@ function AppShell() {
         )}
 
         {/* 3-Zone Top Bar Contract (single-line controls, clean hierarchy) */}
-        <header className="sticky top-0 z-40 h-14 bg-white border-b border-slate-200 px-4 lg:px-6 flex items-center justify-between gap-4">
+        <header className="sticky top-0 z-40 h-14 bg-[#0e0e13]/95 backdrop-blur-md border-b border-white/10 px-4 lg:px-6 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5 shrink-0">
-            <div className="w-8 h-8 rounded-xl bg-teal-700 text-white flex items-center justify-center">
+            <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-violet-600 to-blue-600 text-white flex items-center justify-center shadow-sm">
               <ShieldCheck className="w-4 h-4" />
             </div>
             <div className="leading-tight">
-              <span className="font-display font-bold text-base tracking-tight text-slate-900 whitespace-nowrap">
+              <span className="font-display font-bold text-base tracking-tight text-zinc-50 whitespace-nowrap">
                 Aashraya
               </span>
-              <span className="hidden sm:inline text-xs text-slate-500 ml-2 whitespace-nowrap">
+              <span className="hidden sm:inline text-xs text-zinc-400 ml-2 whitespace-nowrap">
                 Women’s Safety & Verified Stays
               </span>
             </div>
@@ -1518,13 +1601,13 @@ function AppShell() {
                   key={item.id}
                   type="button"
                   onClick={() => setActiveTab(item.id)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap shrink-0 border ${
                     active
-                      ? 'bg-slate-900 text-white'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                      ? 'bg-violet-600/20 text-white border-violet-500/45'
+                      : 'border-transparent text-zinc-300 hover:text-white hover:bg-white/5'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5" />
+                  <Icon className={`w-3.5 h-3.5 ${active ? 'text-violet-300' : ''}`} />
                   {item.label}
                 </button>
               );
@@ -1536,7 +1619,7 @@ function AppShell() {
             <button
               type="button"
               onClick={() => setSosModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-600 text-white text-xs font-bold hover:bg-red-700 transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-red-600 text-white text-xs font-bold hover:bg-red-500 transition-colors whitespace-nowrap shrink-0"
             >
               <ShieldAlert className="w-4 h-4" />
               {activeSos ? 'Active SOS' : 'Trigger SOS'}
@@ -1546,7 +1629,7 @@ function AppShell() {
               <button
                 type="button"
                 onClick={() => void signOut()}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-white/15 bg-[#15151d] text-xs font-semibold text-zinc-100 hover:border-violet-500/50 hover:bg-[#1c1c26] whitespace-nowrap shrink-0"
               >
                 <LogOut className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">{profile?.displayName?.split(' ')[0] || 'Sign out'}</span>
@@ -1555,9 +1638,9 @@ function AppShell() {
               <button
                 type="button"
                 onClick={() => void signIn()}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-white/15 bg-[#15151d] text-zinc-100 text-xs font-semibold hover:border-violet-500/50 hover:bg-[#1c1c26] whitespace-nowrap shrink-0"
               >
-                <LogIn className="w-3.5 h-3.5" />
+                <LogIn className="w-3.5 h-3.5 text-violet-400" />
                 Sign in
               </button>
             )}
@@ -1565,7 +1648,7 @@ function AppShell() {
         </header>
 
         {authError && (
-          <div className="bg-red-50 border-b border-red-200 px-4 py-2 text-xs text-red-800 text-center">
+          <div className="bg-red-950/70 border-b border-red-500/40 px-4 py-2 text-xs text-red-200 text-center">
             {authError}
           </div>
         )}
@@ -1575,9 +1658,9 @@ function AppShell() {
           {/* Desktop Left Rail */}
           <aside className="order-2 lg:order-1 w-full lg:w-72 shrink-0 space-y-4">
             {/* City Focus & Live GPS Sharing */}
-            <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3.5">
+            <div className="bg-[#0e0e13] border border-white/10 rounded-2xl p-4 space-y-3.5">
               <div>
-                <label htmlFor="city-focus-select" className="block text-xs font-semibold text-slate-700 mb-1">
+                <label htmlFor="city-focus-select" className="block text-xs font-semibold text-zinc-300 mb-1">
                   Active Indian Metro Region
                 </label>
                 <select
@@ -1587,7 +1670,7 @@ function AppShell() {
                     setSelectedCityName(e.target.value);
                     setSimulatedGpsOverride(null);
                   }}
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-900"
+                  className="w-full rounded-xl border border-white/10 bg-[#15151d] px-3 py-2 text-sm font-medium text-zinc-50"
                 >
                   {INDIA_CITIES.map((c) => (
                     <option key={c.name} value={c.name}>
@@ -1597,36 +1680,36 @@ function AppShell() {
                 </select>
               </div>
 
-              <div className="pt-2 border-t border-slate-100 space-y-2">
+              <div className="pt-2 border-t border-white/10 space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
-                    <Radio className={`w-3.5 h-3.5 ${trackingActive ? 'text-teal-700' : 'text-slate-400'}`} />
+                  <span className="text-xs font-semibold text-zinc-100 flex items-center gap-1.5">
+                    <Radio className={`w-3.5 h-3.5 ${trackingActive ? 'text-blue-400' : 'text-zinc-400'}`} />
                     Opt-In Live GPS Share
                   </span>
-                  <span className="text-xs font-mono-tabular text-slate-500">
+                  <span className="text-xs font-mono-tabular text-zinc-400">
                     {trackingActive ? 'Active' : 'Paused'}
                   </span>
                 </div>
 
                 {activeSession && (
-                  <p className="text-xs font-mono-tabular text-teal-800 bg-teal-50 border border-teal-200 rounded-xl px-2.5 py-1.5">
+                  <p className="text-xs font-mono-tabular text-blue-200 bg-blue-950/40 border border-blue-500/35 rounded-xl px-2.5 py-1.5">
                     Share Code: {activeSession.shareCode} · ±{Math.round(gpsAccuracy)}m
                   </p>
                 )}
 
                 {effectiveGps && (
-                  <p className="text-xs font-mono-tabular text-slate-600">
+                  <p className="text-xs font-mono-tabular text-zinc-400">
                     GPS: {effectiveGps.lat.toFixed(5)}, {effectiveGps.lng.toFixed(5)}
                   </p>
                 )}
 
-                {gpsError && <p className="text-xs text-amber-700">{gpsError}</p>}
+                {gpsError && <p className="text-xs text-amber-300">{gpsError}</p>}
 
                 {trackingActive ? (
                   <button
                     type="button"
                     onClick={() => void handleStopTracking()}
-                    className="w-full py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                    className="w-full py-2 rounded-xl border border-white/15 bg-[#15151d] text-xs font-semibold text-zinc-100 hover:bg-[#1c1c26]"
                   >
                     Stop Live Tracking
                   </button>
@@ -1634,7 +1717,7 @@ function AppShell() {
                   <button
                     type="button"
                     onClick={() => void handleStartTracking()}
-                    className="w-full py-2 rounded-xl bg-teal-700 text-white text-xs font-semibold hover:bg-teal-800"
+                    className="w-full py-2 rounded-xl bg-violet-600 text-white text-xs font-semibold hover:bg-violet-500 transition-colors"
                   >
                     Start Live Location Share
                   </button>
@@ -1644,12 +1727,12 @@ function AppShell() {
 
             {/* Active Monitored Route Summary */}
             {activeNavigationRoute && (
-              <div className="bg-white border border-teal-200 rounded-2xl p-4 space-y-2">
-                <p className="text-xs font-semibold text-teal-800 flex items-center gap-1.5">
+              <div className="bg-[#0e0e13] border border-blue-500/40 rounded-2xl p-4 space-y-2">
+                <p className="text-xs font-semibold text-blue-300 flex items-center gap-1.5">
                   <Compass className="w-3.5 h-3.5" />
                   Monitoring: {activeNavigationRoute.label}
                 </p>
-                <p className="text-xs text-slate-600 font-mono-tabular">
+                <p className="text-xs text-zinc-300 font-mono-tabular">
                   {deviationStatus?.deviated
                     ? `Deviation: ${deviationStatus.deviationMeters}m off corridor`
                     : `On corridor (${deviationStatus?.deviationMeters ?? 0}m variance)`}
@@ -1658,7 +1741,7 @@ function AppShell() {
                   <button
                     type="button"
                     onClick={handleSimulateOffRouteCheck}
-                    className="text-xs font-semibold text-amber-800 underline"
+                    className="text-xs font-semibold text-amber-300 hover:text-amber-200 underline"
                   >
                     Test Deviation
                   </button>
@@ -1668,7 +1751,7 @@ function AppShell() {
                       setActiveNavigationRoute(null);
                       setSimulatedGpsOverride(null);
                     }}
-                    className="text-xs font-medium text-slate-600 underline"
+                    className="text-xs font-medium text-zinc-400 hover:text-zinc-200 underline"
                   >
                     End Monitor
                   </button>
@@ -1677,22 +1760,22 @@ function AppShell() {
             )}
 
             {/* Nearby Support Facilities & India Helplines */}
-            <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
-              <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-700">
+            <div className="bg-[#0e0e13] border border-white/10 rounded-2xl p-4 space-y-3">
+              <h2 className="text-xs font-semibold uppercase tracking-wide text-zinc-300">
                 Nearby Emergency Support ({cityPreset.name})
               </h2>
-              <div className="divide-y divide-slate-100">
+              <div className="divide-y divide-white/10">
                 {nearestSupportHubs.map(({ facility, distanceMeters }) => (
                   <div key={facility.id} className="py-2 first:pt-0 last:pb-0">
                     <div className="flex items-start justify-between gap-2">
-                      <p className="text-xs font-semibold text-slate-900">{facility.name}</p>
-                      <span className="text-xs font-mono-tabular text-slate-500 shrink-0">
+                      <p className="text-xs font-semibold text-zinc-100">{facility.name}</p>
+                      <span className="text-xs font-mono-tabular text-blue-400 shrink-0">
                         {distanceMeters < 1000
                           ? `${distanceMeters}m`
                           : `${(distanceMeters / 1000).toFixed(1)}km`}
                       </span>
                     </div>
-                    <p className="text-xs text-slate-500 capitalize">
+                    <p className="text-xs text-zinc-400 capitalize">
                       {facility.type.replace('_', ' ')} ·{' '}
                       {facility.source === 'google_places' ? 'Google Places' : 'Directory'}
                     </p>
@@ -1700,14 +1783,14 @@ function AppShell() {
                 ))}
               </div>
 
-              <div className="pt-2 border-t border-slate-100 space-y-1.5">
-                <p className="text-xs font-semibold text-slate-700">India 24x7 Helplines</p>
+              <div className="pt-2 border-t border-white/10 space-y-1.5">
+                <p className="text-xs font-semibold text-zinc-300">India 24x7 Helplines</p>
                 <div className="grid grid-cols-2 gap-1.5">
                   {EMERGENCY_HELPLINES_INDIA.slice(0, 2).map((line) => (
                     <a
                       key={line.number}
                       href={`tel:${line.number}`}
-                      className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-xl bg-red-50 border border-red-200 text-xs font-bold text-red-800 hover:bg-red-100 font-mono-tabular"
+                      className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-xl bg-red-950/45 border border-red-500/35 text-xs font-bold text-red-200 hover:bg-red-950/70 font-mono-tabular"
                     >
                       <PhoneCall className="w-3 h-3" />
                       Dial {line.number}
@@ -1720,14 +1803,44 @@ function AppShell() {
 
           {/* Primary Workspace Area */}
           <main className="order-1 lg:order-2 flex-1 min-w-0 space-y-5">
+            {sharedSosEvents
+              .filter((ev) => ev.status === 'active')
+              .map((ev) => (
+                <div
+                  key={ev.id}
+                  role="alert"
+                  className="rounded-2xl border border-red-500/40 bg-red-950/45 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="flex items-start gap-2.5">
+                    <ShieldAlert className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="text-sm font-bold text-red-100">
+                        Live SOS Alert from {ev.userName}
+                      </p>
+                      <p className="text-xs text-red-200 font-mono-tabular">
+                        {ev.lat.toFixed(5)}, {ev.lng.toFixed(5)} · {ev.addressLabel}
+                        {ev.note ? ` · "${ev.note}"` : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleAcknowledgeSharedSos(ev.id)}
+                    className="px-3.5 py-2 rounded-xl bg-red-600 text-white text-xs font-semibold hover:bg-red-500 whitespace-nowrap shrink-0"
+                  >
+                    Acknowledge Alert
+                  </button>
+                </div>
+              ))}
+
             {activeTab === 'map' && (
               <div className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <h1 className="text-lg font-bold text-slate-900">
+                    <h1 className="text-lg font-bold text-zinc-50">
                       Geospatial Safety & Support Map — {cityPreset.name}
                     </h1>
-                    <p className="text-xs text-slate-500">
+                    <p className="text-xs text-zinc-400">
                       Explore community-reported safety hotspots, police & hospital hubs, and verified women-friendly stays.
                     </p>
                   </div>
@@ -1736,10 +1849,10 @@ function AppShell() {
                     <button
                       type="button"
                       onClick={() => setShowHotspots((v) => !v)}
-                      className={`px-3 py-1.5 rounded-xl border font-medium ${
+                      className={`px-3 py-1.5 rounded-xl border font-medium transition-colors ${
                         showHotspots
-                          ? 'bg-slate-900 text-white border-slate-900'
-                          : 'bg-white text-slate-700 border-slate-200'
+                          ? 'bg-blue-600 text-white border-blue-500'
+                          : 'bg-[#15151d] text-zinc-300 border-white/10 hover:text-white'
                       }`}
                     >
                       {showHotspots ? 'Hotspots On' : 'Hotspots Off'}
@@ -1747,10 +1860,10 @@ function AppShell() {
                     <button
                       type="button"
                       onClick={() => setShowStaysOnMap((v) => !v)}
-                      className={`px-3 py-1.5 rounded-xl border font-medium ${
+                      className={`px-3 py-1.5 rounded-xl border font-medium transition-colors ${
                         showStaysOnMap
-                          ? 'bg-slate-900 text-white border-slate-900'
-                          : 'bg-white text-slate-700 border-slate-200'
+                          ? 'bg-blue-600 text-white border-blue-500'
+                          : 'bg-[#15151d] text-zinc-300 border-white/10 hover:text-white'
                       }`}
                     >
                       {showStaysOnMap ? 'Stays On Map' : 'Stays Hidden'}
@@ -1758,7 +1871,7 @@ function AppShell() {
                     <button
                       type="button"
                       onClick={() => setActiveTab('routes')}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-700 text-white font-semibold hover:bg-teal-800"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-violet-600 text-white font-semibold hover:bg-violet-500 transition-colors"
                     >
                       <Navigation className="w-3.5 h-3.5" />
                       Plan Safe Route
@@ -1788,21 +1901,21 @@ function AppShell() {
 
                 {/* Quick Summary Strip (Zero-pill clean metrics) */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <div className="bg-white border border-slate-200 rounded-2xl p-3.5">
-                    <p className="text-xs text-slate-500">Mapped Safety Reports</p>
-                    <p className="text-xl font-bold font-mono-tabular text-slate-900 mt-0.5">
+                  <div className="bg-[#0e0e13] border border-white/10 rounded-2xl p-3.5">
+                    <p className="text-xs text-zinc-400">Mapped Safety Reports</p>
+                    <p className="text-xl font-bold font-mono-tabular text-zinc-50 mt-0.5">
                       {incidents.filter((i) => i.city === cityPreset.name).length}
                     </p>
                   </div>
-                  <div className="bg-white border border-slate-200 rounded-2xl p-3.5">
-                    <p className="text-xs text-slate-500">Support Hubs Nearby</p>
-                    <p className="text-xl font-bold font-mono-tabular text-slate-900 mt-0.5">
+                  <div className="bg-[#0e0e13] border border-white/10 rounded-2xl p-3.5">
+                    <p className="text-xs text-zinc-400">Support Hubs Nearby</p>
+                    <p className="text-xl font-bold font-mono-tabular text-blue-400 mt-0.5">
                       {facilities.length}
                     </p>
                   </div>
-                  <div className="bg-white border border-slate-200 rounded-2xl p-3.5">
-                    <p className="text-xs text-slate-500">Verified Stays ({cityPreset.name})</p>
-                    <p className="text-xl font-bold font-mono-tabular text-teal-700 mt-0.5">
+                  <div className="bg-[#0e0e13] border border-white/10 rounded-2xl p-3.5">
+                    <p className="text-xs text-zinc-400">Verified Stays ({cityPreset.name})</p>
+                    <p className="text-xl font-bold font-mono-tabular text-violet-400 mt-0.5">
                       {
                         accommodations.filter(
                           (a) => a.city === cityPreset.name && a.verificationStatus === 'verified'
@@ -1810,9 +1923,9 @@ function AppShell() {
                       }
                     </p>
                   </div>
-                  <div className="bg-white border border-slate-200 rounded-2xl p-3.5">
-                    <p className="text-xs text-slate-500">Trusted SOS Contacts</p>
-                    <p className="text-xl font-bold font-mono-tabular text-slate-900 mt-0.5">
+                  <div className="bg-[#0e0e13] border border-white/10 rounded-2xl p-3.5">
+                    <p className="text-xs text-zinc-400">Trusted SOS Contacts</p>
+                    <p className="text-xl font-bold font-mono-tabular text-zinc-50 mt-0.5">
                       {contacts.filter((c) => c.notifyOnSos).length}
                     </p>
                   </div>
@@ -1977,7 +2090,7 @@ function AppShell() {
         {/* Mobile Bottom Thumb Navigation (Height <= 56px to respect <= 15% sticky chrome cap) */}
         <nav
           aria-label="Mobile sections"
-          className="lg:hidden fixed bottom-0 left-0 right-0 z-40 h-14 bg-white border-t border-slate-200 flex items-center px-1"
+          className="lg:hidden fixed bottom-0 left-0 right-0 z-40 h-14 bg-[#0e0e13]/95 backdrop-blur-md border-t border-white/10 flex items-center px-1"
         >
           {[
             { id: 'map' as const, label: 'Map', icon: MapIcon },
@@ -1999,7 +2112,7 @@ function AppShell() {
                 type="button"
                 onClick={() => setActiveTab(item.id)}
                 className={`flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 px-0.5 py-1 rounded-lg text-[10px] font-medium whitespace-nowrap ${
-                  active ? 'text-teal-700 font-semibold' : 'text-slate-500'
+                  active ? 'text-violet-400 font-semibold' : 'text-zinc-400'
                 }`}
               >
                 <Icon className="w-4 h-4 shrink-0" />
@@ -2021,6 +2134,8 @@ function AppShell() {
           notifications={sosNotifications}
           isSubmitting={sosBusy}
           error={sosError}
+          statusMessage={sosStatusMessage}
+          externalWebhookConfigured={externalWebhookConfigured}
           onSignIn={() => void signIn()}
           onTriggerSos={handleTriggerSos}
           onRetryNotifications={handleRetrySosNotifications}

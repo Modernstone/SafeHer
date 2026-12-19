@@ -2,21 +2,94 @@
 
 @layer base {
   :root {
+    color-scheme: dark;
     font-family: "DM Sans", system-ui, -apple-system, sans-serif;
+    background-color: #050507;
+    color: #f4f4f5;
   }
 
   h1, h2, h3, h4, .font-display {
     font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+    letter-spacing: -0.01em;
   }
 
   .font-mono-tabular {
     font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
     font-variant-numeric: tabular-nums;
   }
+
+  input, select, textarea {
+    color-scheme: dark;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid #8b5cf6;
+    outline-offset: 2px;
+  }
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* Google Maps InfoWindow dark theme overrides */
+.gm-style .gm-style-iw-c {
+  background-color: #0e0e13 !important;
+  color: #f4f4f5 !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  border-radius: 14px !important;
+  box-shadow: 0 20px 45px rgba(0, 0, 0, 0.72) !important;
+  padding: 0 !important;
+}
+
+.gm-style .gm-style-iw-d {
+  overflow: auto !important;
+  padding: 2px 14px 12px 14px !important;
+  color: #f4f4f5 !important;
+}
+
+.gm-style .gm-style-iw-chr {
+  min-height: 30px !important;
+  height: 30px !important;
+  padding: 2px 6px 0 14px !important;
+  align-items: center !important;
+}
+
+.gm-style .gm-style-iw-ch {
+  padding-top: 2px !important;
+  color: #f4f4f5 !important;
+}
+
+.gm-style .gm-style-iw-tc::after {
+  background: #0e0e13 !important;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.gm-style button.gm-ui-hover-effect {
+  top: 4px !important;
+  right: 4px !important;
+  width: 26px !important;
+  height: 26px !important;
+  margin: 0 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  border-radius: 8px !important;
+  opacity: 0.85 !important;
+}
+
+.gm-style button.gm-ui-hover-effect:hover {
+  background-color: rgba(255, 255, 255, 0.1) !important;
+  opacity: 1 !important;
+}
+
+.gm-style button.gm-ui-hover-effect > span {
+  background-color: #e4e4e7 !important;
+  margin: 0 !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

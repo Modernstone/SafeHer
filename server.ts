@@ -7,6 +7,7 @@ import { z } from 'zod';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { dispatchSosAlert, resolveWebhookConfig } from './src/utils/sosDispatch.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -110,28 +111,6 @@ async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction
   }
 }
 
-function isSafeWebhookUrl(rawUrl: string): boolean {
-  try {
-    const parsed = new URL(rawUrl);
-    if (parsed.protocol !== 'https:') return false;
-    const host = parsed.hostname.toLowerCase();
-    if (
-      host === 'localhost' ||
-      host === '127.0.0.1' ||
-      host === '::1' ||
-      host === '169.254.169.254' ||
-      host.startsWith('10.') ||
-      host.startsWith('192.168.') ||
-      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
-    ) {
-      return false;
-    }
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 // Input schemas
 const SosDispatchSchema = z.object({
   eventId: z.string().min(1).max(128).regex(/^[a-zA-Z0-9_-]+$/),
@@ -195,20 +174,19 @@ async function startServer() {
 
   app.get('/api/health', (_req, res) => {
     const mapsKeyConfigured = Boolean(process.env.VITE_GOOGLE_MAPS_API_KEY);
-    const webhookConfigured = Boolean(
-      process.env.SOS_WEBHOOK_URL && isSafeWebhookUrl(process.env.SOS_WEBHOOK_URL)
-    );
+    const webhookStatus = resolveWebhookConfig(process.env.SOS_WEBHOOK_URL);
     res.json({
       status: 'ok',
       firebaseConfigured: Boolean(firebaseProjectId),
       mapsConfigured: mapsKeyConfigured,
-      externalSmsWebhookConfigured: webhookConfigured,
+      externalSmsWebhookConfigured: webhookStatus.valid,
+      sosMode: webhookStatus.valid ? 'firebase_and_webhook' : 'firebase_backend',
       policeDispatchIntegrated: false,
       serverTime: new Date().toISOString(),
     });
   });
 
-  // Protected SOS dispatch endpoint: honest channel reporting + optional webhook relay
+  // Protected SOS dispatch endpoint: built-in Firebase/backend delivery + optional HTTPS webhook relay
   app.post('/api/sos/dispatch', sosLimiter, requireAuth, async (req: AuthedRequest, res: Response) => {
     const parsed = SosDispatchSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -217,59 +195,21 @@ async function startServer() {
     }
 
     const data = parsed.data;
-    const webhookUrl = process.env.SOS_WEBHOOK_URL?.trim();
-    let webhookDelivered = false;
-    let webhookNote =
-      'External SMS/WhatsApp gateway (SOS_WEBHOOK_URL) is not configured; alert recorded via encrypted in-app Firestore notification and direct dial shortcuts (112 / 1091).';
+    const result = await dispatchSosAlert(
+      {
+        eventId: data.eventId,
+        uid: req.user?.uid,
+        userName: data.userName,
+        lat: data.lat,
+        lng: data.lng,
+        addressLabel: data.addressLabel,
+        note: data.note,
+        contacts: data.contacts,
+      },
+      { webhookUrl: process.env.SOS_WEBHOOK_URL }
+    );
 
-    if (webhookUrl && isSafeWebhookUrl(webhookUrl)) {
-      try {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 5000);
-        const relayResp = await fetch(webhookUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
-          body: JSON.stringify({
-            type: 'AASHRAYA_SOS',
-            eventId: data.eventId,
-            uid: req.user?.uid,
-            userName: data.userName,
-            coordinates: { lat: data.lat, lng: data.lng },
-            addressLabel: data.addressLabel,
-            note: data.note,
-            contacts: data.contacts,
-            timestamp: new Date().toISOString(),
-          }),
-        });
-        clearTimeout(timeout);
-        if (relayResp.ok) {
-          webhookDelivered = true;
-          webhookNote = 'External SMS/Webhook relay accepted alert payload.';
-        } else {
-          webhookNote = `External relay returned HTTP ${relayResp.status}; queued for retry.`;
-        }
-      } catch {
-        webhookNote = 'External relay unreachable; alert saved in Firestore and marked for retry.';
-      }
-    }
-
-    const receipts = data.contacts.map((contact) => ({
-      contactEmail: contact.email,
-      contactName: contact.name,
-      channel: webhookDelivered ? 'sms_relay' : 'in_app',
-      deliveryStatus: webhookDelivered ? 'sent' : webhookUrl ? 'retry_pending' : 'queued',
-      statusDetail: webhookNote,
-    }));
-
-    res.json({
-      eventId: data.eventId,
-      dispatchedAt: new Date().toISOString(),
-      policeServicesContacted: false,
-      emergencyDisclaimer:
-        'Automated platform alerts notify your trusted contacts only. Police (112) and Women Helpline (1091) are not automatically dispatched—use the direct call buttons immediately.',
-      receipts,
-    });
+    res.json(result);
   });
 
   // Server-side proxy for Google Places API (New) Nearby Search to avoid CORS trap (CF1)

@@ -83,9 +83,9 @@ function MapOverlaysController({
       const isSelected = route.routeId === selectedRouteId;
       const strokeColor = isSelected
         ? route.estimatedRiskScore >= 55
-          ? '#d97706'
-          : '#0f766e'
-        : '#94a3b8';
+          ? '#f59e0b'
+          : '#3b82f6'
+        : '#52525b';
 
       const polyline = new google.maps.Polyline({
         path: route.path,
@@ -224,42 +224,42 @@ export function SafetyMapCanvas({
     return (
       <div
         data-testid="safety-map-fallback"
-        className="w-full h-[420px] lg:h-[560px] rounded-2xl border border-slate-200 bg-slate-100 p-6 flex flex-col justify-between"
+        className="w-full h-[420px] lg:h-[560px] rounded-2xl border border-white/10 bg-[#0e0e13] p-6 flex flex-col justify-between"
       >
         <div className="space-y-2">
-          <p className="text-xs font-semibold uppercase tracking-wider text-amber-700">
+          <p className="text-xs font-semibold uppercase tracking-wider text-amber-300">
             Map Tile Fallback View
           </p>
-          <h3 className="text-base font-semibold text-slate-900">
+          <h3 className="text-base font-semibold text-zinc-50">
             Geospatial Coordinates & Active Safety Layers
           </h3>
-          <p className="text-sm text-slate-600 max-w-xl">
+          <p className="text-sm text-zinc-300 max-w-xl">
             Interactive Google Map tiles could not be initialized in this session. All GPS coordinates, safety risk scoring, and incident proximity layers remain operational below.
           </p>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 my-4">
-          <div className="bg-white border border-slate-200 rounded-xl p-3">
-            <p className="text-xs text-slate-500">Focus Center</p>
-            <p className="text-sm font-mono-tabular font-semibold text-slate-900 mt-1">
+          <div className="bg-[#15151d] border border-white/10 rounded-xl p-3">
+            <p className="text-xs text-zinc-400">Focus Center</p>
+            <p className="text-sm font-mono-tabular font-semibold text-zinc-50 mt-1">
               {center.lat.toFixed(4)}, {center.lng.toFixed(4)}
             </p>
           </div>
-          <div className="bg-white border border-slate-200 rounded-xl p-3">
-            <p className="text-xs text-slate-500">Active Incidents</p>
-            <p className="text-sm font-mono-tabular font-semibold text-slate-900 mt-1">
+          <div className="bg-[#15151d] border border-white/10 rounded-xl p-3">
+            <p className="text-xs text-zinc-400">Active Incidents</p>
+            <p className="text-sm font-mono-tabular font-semibold text-zinc-50 mt-1">
               {visibleIncidents.length} mapped reports
             </p>
           </div>
-          <div className="bg-white border border-slate-200 rounded-xl p-3">
-            <p className="text-xs text-slate-500">Support Facilities</p>
-            <p className="text-sm font-mono-tabular font-semibold text-slate-900 mt-1">
+          <div className="bg-[#15151d] border border-white/10 rounded-xl p-3">
+            <p className="text-xs text-zinc-400">Support Facilities</p>
+            <p className="text-sm font-mono-tabular font-semibold text-zinc-50 mt-1">
               {facilities.length} police / hospital / metro
             </p>
           </div>
         </div>
 
-        <p className="text-xs text-slate-500">
+        <p className="text-xs text-zinc-400">
           Ensure VITE_GOOGLE_MAPS_API_KEY is active with Maps JavaScript API enabled.
         </p>
       </div>
@@ -269,22 +269,23 @@ export function SafetyMapCanvas({
   return (
     <div
       data-testid="safety-map-container"
-      className="relative w-full h-[420px] lg:h-[560px] rounded-2xl overflow-hidden border border-slate-200 bg-slate-100"
+      className="relative w-full h-[420px] lg:h-[560px] rounded-2xl overflow-hidden border border-white/10 bg-[#0e0e13]"
     >
       {!isLoaded && (
-        <div className="absolute inset-0 z-10 flex items-center justify-center bg-slate-100/80 text-sm text-slate-600">
+        <div className="absolute inset-0 z-10 flex items-center justify-center bg-[#0e0e13]/90 text-sm text-zinc-300">
           Loading interactive geospatial safety map...
         </div>
       )}
 
       {pinModeActive && (
-        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-medium shadow-md">
+        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 px-4 py-2 rounded-xl bg-violet-600 text-white text-xs font-medium shadow-md">
           Click anywhere on the map to place the incident coordinates
         </div>
       )}
 
       <GoogleMap
         mapId="DEMO_MAP_ID"
+        colorScheme="DARK"
         defaultCenter={center}
         defaultZoom={13}
         gestureHandling="greedy"
@@ -311,7 +312,7 @@ export function SafetyMapCanvas({
 
         {userLocation && (
           <AdvancedMarker position={userLocation} title="Your current GPS position">
-            <div className="w-5 h-5 rounded-full bg-teal-600 border-2 border-white shadow-md flex items-center justify-center">
+            <div className="w-5 h-5 rounded-full bg-blue-500 border-2 border-white shadow-md flex items-center justify-center">
               <div className="w-2 h-2 rounded-full bg-white" />
             </div>
           </AdvancedMarker>
@@ -329,10 +330,10 @@ export function SafetyMapCanvas({
             onSelect={() => setSelectedPin({ kind: 'sos', item: activeSos })}
             onCloseInfo={() => setSelectedPin(null)}
             infoContent={
-              <div className="text-xs space-y-1 text-slate-800">
-                <p className="font-semibold text-red-700">Active SOS Alert</p>
-                <p>{activeSos.userName}</p>
-                <p className="text-slate-600">{activeSos.addressLabel}</p>
+              <div className="text-xs space-y-1 text-zinc-100">
+                <p className="font-semibold text-red-400">Active SOS Alert</p>
+                <p className="font-medium text-zinc-50">{activeSos.userName}</p>
+                <p className="text-zinc-400">{activeSos.addressLabel}</p>
               </div>
             }
           />
@@ -341,13 +342,13 @@ export function SafetyMapCanvas({
         {visibleIncidents.map((inc) => {
           const isSafeHub = inc.category === 'safe_hub';
           const bg = isSafeHub
-            ? '#0f766e'
+            ? '#7c3aed'
             : inc.severity === 'high'
               ? '#dc2626'
               : inc.severity === 'medium'
                 ? '#d97706'
-                : '#0284c7';
-          const border = isSafeHub ? '#134e4a' : '#1e293b';
+                : '#2563eb';
+          const border = isSafeHub ? '#4c1d95' : '#09090b';
 
           return (
             <InteractiveMarker
@@ -362,12 +363,12 @@ export function SafetyMapCanvas({
               onSelect={() => setSelectedPin({ kind: 'incident', item: inc })}
               onCloseInfo={() => setSelectedPin(null)}
               infoContent={
-                <div className="text-xs space-y-1.5 text-slate-800">
-                  <p className="font-semibold text-slate-900">{inc.title}</p>
-                  <p className="text-slate-500">
+                <div className="text-xs space-y-1.5 text-zinc-100">
+                  <p className="font-semibold text-zinc-50">{inc.title}</p>
+                  <p className="text-zinc-400 capitalize">
                     {inc.category.replace('_', ' ')} · {inc.severity} · {inc.status}
                   </p>
-                  <p className="text-slate-700 leading-relaxed">{inc.description}</p>
+                  <p className="text-zinc-300 leading-relaxed">{inc.description}</p>
                 </div>
               }
             />
@@ -379,7 +380,7 @@ export function SafetyMapCanvas({
             key={fac.id}
             position={{ lat: fac.lat, lng: fac.lng }}
             title={fac.name}
-            background="#1d4ed8"
+            background="#2563eb"
             borderColor="#1e3a8a"
             glyphColor="#ffffff"
             glyphText={fac.type === 'police' ? 'P' : fac.type === 'hospital' ? 'H' : 'M'}
@@ -387,15 +388,15 @@ export function SafetyMapCanvas({
             onSelect={() => setSelectedPin({ kind: 'facility', item: fac })}
             onCloseInfo={() => setSelectedPin(null)}
             infoContent={
-              <div className="text-xs space-y-1 text-slate-800">
-                <p className="font-semibold text-slate-900">{fac.name}</p>
-                <p className="text-slate-500 capitalize">
+              <div className="text-xs space-y-1 text-zinc-100">
+                <p className="font-semibold text-zinc-50">{fac.name}</p>
+                <p className="text-zinc-400 capitalize">
                   {fac.type.replace('_', ' ')} ·{' '}
                   {fac.source === 'google_places' ? 'Google Places' : 'Verified Directory'}
                 </p>
-                <p className="text-slate-700">{fac.address}</p>
+                <p className="text-zinc-300">{fac.address}</p>
                 {fac.phone && (
-                  <a href={`tel:${fac.phone}`} className="text-teal-700 font-medium underline block">
+                  <a href={`tel:${fac.phone}`} className="text-blue-400 hover:text-blue-300 font-medium underline block">
                     Call {fac.phone}
                   </a>
                 )}
@@ -410,26 +411,26 @@ export function SafetyMapCanvas({
               key={stay.id}
               position={{ lat: stay.lat, lng: stay.lng }}
               title={stay.name}
-              background={stay.verificationStatus === 'verified' ? '#047857' : '#64748b'}
-              borderColor="#0f172a"
+              background={stay.verificationStatus === 'verified' ? '#7c3aed' : '#52525b'}
+              borderColor="#09090b"
               glyphColor="#ffffff"
               glyphText="₹"
               isSelected={selectedPin?.kind === 'stay' && selectedPin.item.id === stay.id}
               onSelect={() => setSelectedPin({ kind: 'stay', item: stay })}
               onCloseInfo={() => setSelectedPin(null)}
               infoContent={
-                <div className="text-xs space-y-1.5 text-slate-800">
-                  <p className="font-semibold text-slate-900">{stay.name}</p>
-                  <p className="text-slate-500">
+                <div className="text-xs space-y-1.5 text-zinc-100">
+                  <p className="font-semibold text-zinc-50">{stay.name}</p>
+                  <p className="text-zinc-300">
                     {stay.verificationStatus === 'verified' ? 'Verified Stay' : 'Pending Review'} · ₹
                     {stay.priceInr.toLocaleString('en-IN')}/{stay.priceUnit}
                   </p>
-                  <p className="text-slate-600">{stay.locality}</p>
+                  <p className="text-zinc-400">{stay.locality}</p>
                   {onSelectStay && (
                     <button
                       type="button"
                       onClick={() => onSelectStay(stay)}
-                      className="text-teal-700 font-semibold hover:underline"
+                      className="text-violet-400 hover:text-violet-300 font-semibold hover:underline"
                     >
                       Inspect safety details
                     </button>
